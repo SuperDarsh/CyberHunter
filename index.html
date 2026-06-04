@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-select=none">
+    <title>Cyber Runner</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #0d0e15;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        #gameContainer {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            max-width: 800px;
+            max-height: 450px;
+            aspect-ratio: 16 / 9;
+            box-shadow: 0 0 30px rgba(0, 242, 254, 0.2);
+        }
+        canvas {
+            width: 100%;
+            height: 100%;
+            background: #131524;
+            display: block;
+        }
+        #uiOverlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+        }
+        .screen {
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            pointer-events: auto;
+            background: rgba(13, 14, 21, 0.85);
+            width: 100%;
+            height: 100%;
+            backdrop-filter: blur(4px);
+        }
+        .screen.active {
+            display: flex;
+        }
+        h1 {
+            color: #00f2fe;
+            font-size: 2.5rem;
+            margin-bottom: 10px;
+            text-shadow: 0 0 10px rgba(0, 242, 254, 0.6);
+            text-transform: uppercase;
+            letter-spacing: 2px;
+        }
+        p {
+            color: #7e84a3;
+            font-size: 1.1rem;
+            margin-bottom: 25px;
+        }
+        .btn {
+            padding: 12px 30px;
+            font-size: 1.2rem;
+            font-weight: bold;
+            color: #0d0e15;
+            background: linear-gradient(45deg, #00f2fe, #4facfe);
+            border: none;
+            border-radius: 25px;
+            cursor: pointer;
+            box-shadow: 0 4px 15px rgba(0, 242, 254, 0.4);
+            transition: transform 0.1s;
+            text-transform: uppercase;
+        }
+        .btn:active {
+            transform: scale(0.95);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="gameContainer">
+        <canvas id="gameCanvas" width="800" height="450"></canvas>
+        
+        <div id="uiOverlay">
+            <!-- Start Screen -->
+            <div id="startScreen" class="screen active">
+                <h1>Cyber Runner</h1>
+                <p>Tap Anywhere to Jump & Avoid Obstacles</p>
+                <button class="btn" onclick="startGame()">Start Game</button>
+            </div>
+
+            <!-- Game Over Screen -->
+            <div id="gameOverScreen" class="screen">
+                <h1>Game Over</h1>
+                <p id="finalScore">Score: 0</p>
+                <button class="btn" onclick="startGame()">Try Again</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const finalScoreText = document.getElementById('finalScore');
+
+        // Game Configuration constants
+        const V_WIDTH = 800;
+        const V_HEIGHT = 450;
+        const GROUND_Y = 380;
+        const GRAVITY = 0.6;
+
+        // State variables
+        let gameState = 'START'; // START, PLAYING, GAMEOVER
+        let score = 0;
+        let highScore = localStorage.getItem('cyber_highscore') || 0;
+        let gameSpeed = 5;
+        let obstacles = [];
+        let particles = [];
+        let animationFrameId;
+
+        // Player Object
+        const player = {
+            x: 100,
+            y: GROUND_Y - 40,
+            width: 40,
+            height: 40,
+            vy: 0,
+            isGrounded: false,
+            jumpForce: -14,
+            rotation: 0,
+            update() {
+                this.vy += GRAVITY;
+                this.y += this.vy;
+
+                // Ground collision
+                if (this.y >= GROUND_Y - this.height) {
+                    this.y = GROUND_Y - this.height;
+                    this.vy = 0;
+                    this.isGrounded = true;
+                    this.rotation = 0;
+                } else {
+                    this.isGrounded = false;
+                    this.rotation += 0.05; // Spin in the air
+                }
+            },
+            jump() {
+                if (this.isGrounded) {
+                    this.vy = this.jumpForce;
+                    this.isGrounded = false;
+                    createJumpParticles(this.x + this.width/2, this.y + this.height);
+                }
+            },
+            draw() {
+                ctx.save();
+                ctx.translate(this.x + this.width / 2, this.y + this.height / 2);
+                ctx.rotate(this.rotation);
+                
+                // Neon glow effect
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = '#00f2fe';
+                
+                // Draw character block
+                ctx.fillStyle = '#00f2fe';
+                ctx.fillRect(-this.width / 2, -this.height / 2, this.width, this.height);
+                
+                // Inner core design
+                ctx.shadowBlur = 0;
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(-this.width / 4, -this.height / 4, this.width / 2, this.height / 2);
+                
+                ctx.restore();
+            }
+        };
+
+        // Obstacle Spawning logic
+        class Obstacle {
+            constructor() {
+                this.width = 20 + Math.random() * 25;
+                this.height = 30 + Math.random() * 40;
+                this.x = V_WIDTH;
+                this.y = GROUND_Y - this.height;
+                this.passed = false;
+            }
+            update() {
+                this.x -= gameSpeed;
+            }
+            draw() {
+                ctx.save();
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = '#ff0055';
+                ctx.fillStyle = '#ff0055';
+                
+                // Draw hazardous spike or block
+                ctx.beginPath();
+                ctx.moveTo(this.x, this.y + this.height);
+                ctx.lineTo(this.x + this.width / 2, this.y);
+                ctx.lineTo(this.x + this.width, this.y + this.height);
+                ctx.closePath();
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        // Particle System for visual polish
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.size = Math.random() * 4 + 1;
+                this.vx = (Math.random() - 0.5) * 4;
+                this.vy = (Math.random() - 0.5) * 4;
+                this.alpha = 1;
+                this.color = color;
+            }
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.alpha -= 0.02;
+            }
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x, this.y, this.size, this.size);
+                ctx.restore();
+            }
+        }
+
+        function createJumpParticles(x, y) {
+            for (let i = 0; i < 10; i++) {
+                particles.push(new Particle(x, y, '#00f2fe'));
+            }
+        }
+
+        function createExplosion(x, y) {
+            for (let i = 0; i < 25; i++) {
+                particles.push(new Particle(x, y, '#ff0055'));
+            }
+        }
+
+        // Core Game Loop
+        let nextObstacleTimer = 0;
+
+        function gameLoop() {
+            if (gameState !== 'PLAYING') return;
+
+            // Clear Canvas
+            ctx.fillStyle = '#131524';
+            ctx.fillRect(0, 0, V_WIDTH, V_HEIGHT);
+
+            // Draw Background Grid Lines for sense of speed
+            ctx.strokeStyle = '#1e2238';
+            ctx.lineWidth = 1;
+            for (let i = 0; i < V_WIDTH; i += 40) {
+                let shift = (i - (score * 2)) % V_WIDTH;
+                if (shift < 0) shift += V_WIDTH;
+                ctx.beginPath();
+                ctx.moveTo(shift, 0);
+                ctx.lineTo(shift, GROUND_Y);
+                ctx.stroke();
+            }
+
+            // Draw Environment Ground
+            ctx.fillStyle = '#1e2238';
+            ctx.fillRect(0, GROUND_Y, V_WIDTH, V_HEIGHT - GROUND_Y);
+            ctx.fillStyle = '#00f2fe';
+            ctx.fillRect(0, GROUND_Y, V_WIDTH, 4); // Glowing ground surface
+
+            // Process Player
+            player.update();
+            player.draw();
+
+            // Spawn Obstacles with variable intervals
+            if (nextObstacleTimer <= 0) {
+                obstacles.push(new Obstacle());
+                nextObstacleTimer = 60 + Math.random() * 80; // frames between spikes
+            }
+            nextObstacleTimer--;
+
+            // Handle Obstacles
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                let obs = obstacles[i];
+                obs.update();
+                obs.draw();
+
+                // Score increment tracking
+                if (!obs.passed && obs.x + obs.width < player.x) {
+                    score++;
+                    obs.passed = true;
+                    // Gradually accelerate engine speed difficulty
+                    if (score % 5 === 0) gameSpeed += 0.5;
+                }
+
+                // Complex AABB Hitbox Collision Check
+                if (
+                    player.x < obs.x + obs.width &&
+                    player.x + player.width > obs.x &&
+                    player.y < obs.y + obs.height &&
+                    player.y + player.height > obs.y
+                ) {
+                    endGame();
+                }
+
+                // Clean up offscreen objects
+                if (obs.x + obs.width < 0) {
+                    obstacles.splice(i, 1);
+                }
+            }
+
+            // Handle Polish Particles
+            for (let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i];
+                p.update();
+                p.draw();
+                if (p.alpha <= 0) particles.splice(i, 1);
+            }
+
+            // Render Current Game HUD
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 20px sans-serif';
+            ctx.fillText(`SCORE: ${score}`, 20, 40);
+            ctx.fillStyle = '#7e84a3';
+            ctx.font = '16px sans-serif';
+            ctx.fillText(`HI: ${highScore}`, 20, 65);
+
+            animationFrameId = requestAnimationFrame(gameLoop);
+        }
+
+        // Game State Core Controls
+        function startGame() {
+            // Reset configurations
+            score = 0;
+            gameSpeed = 6;
+            obstacles = [];
+            particles = [];
+            nextObstacleTimer = 0;
+            player.y = GROUND_Y - player.height;
+            player.vy = 0;
+            
+            gameState = 'PLAYING';
+            
+            // UI State adjustments
+            startScreen.classList.remove('active');
+            gameOverScreen.classList.remove('active');
+            
+            cancelAnimationFrame(animationFrameId);
+            gameLoop();
+        }
+
+        function endGame() {
+            gameState = 'GAMEOVER';
+            createExplosion(player.x + player.width/2, player.y + player.height/2);
+            
+            // Check High Score
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem('cyber_highscore', highScore);
+            }
+
+            finalScoreText.innerText = `Score: ${score} | High Score: ${highScore}`;
+            gameOverScreen.classList.add('active');
+        }
+
+        // Global Event Listeners for Multi-Touch and Click Interaction
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'Space' || e.code === 'ArrowUp') {
+                if (gameState === 'PLAYING') player.jump();
+            }
+        });
+
+        // Tap Anywhere To Jump system trigger
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault(); // Prevents double-tap zoom delay on mobile browsers
+            if (gameState === 'PLAYING') player.jump();
+        }, { passive: false });
+
+        canvas.addEventListener('mousedown', () => {
+            if (gameState === 'PLAYING') player.jump();
+        });
+    </script>
+</body>
+</html>
